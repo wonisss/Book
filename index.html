@@ -28,7 +28,8 @@ input,button,select{font:inherit;width:100%;box-sizing:border-box;padding:12px;m
 </div>
 <p>아래는 AI에게 보낸 사진</p>
 <img id="shot" alt="보낸 사진" style="width:100%">
-<p>책장을 넘기고 잠깐 두면 알아서 읽어요. (버전 6)</p>
+<p id="dbg">촬영 대기 전</p>
+<p>책장을 넘기고 잠깐 두면 알아서 읽어요. (버전 7)</p>
 <script>
 const $=id=>document.getElementById(id);
 let mode='문제',rate=1,fails=0,busy=false,until=0,moved=true,still=0,prev=null;
@@ -57,14 +58,20 @@ const talking=()=>(speechSynthesis.speaking||speechSynthesis.pending)&&Date.now(
 function watch(){
   const c=document.createElement('canvas');c.width=64;c.height=48;
   const g=c.getContext('2d',{willReadFrequently:true});
+  let lastShot=Date.now(),first=true;
   setInterval(()=>{
     g.drawImage($('v'),0,0,64,48);
     const d=g.getImageData(0,0,64,48).data;
     if(prev){
       let s=0;for(let i=1;i<d.length;i+=4)s+=Math.abs(d[i]-prev[i]);
       s/=3072;
-      if(s>6){moved=true;still=0}else still++;
-      if(moved&&still>=4&&!busy&&!talking()){moved=false;capture()}
+      if(s>12){moved=true;still=0}else still++;
+      const waited=Date.now()-lastShot;
+      const settled=moved&&still>=2;
+      // 멈춤 판정이 안 나도 처음엔 4초, 이후엔 20초 뒤에 강제로 촬영
+      const forced=!settled&&(first||moved)&&waited>(first?4000:20000);
+      $('dbg').textContent='움직임 '+Math.round(s)+' / 대기 '+Math.round(waited/1000)+'초';
+      if((settled||forced)&&!busy&&!talking()){first=false;moved=false;lastShot=Date.now();capture(forced)}
     }
     prev=d;
   },400);
@@ -86,7 +93,7 @@ async function grab(){
   return sum/1024>15?c.toDataURL('image/jpeg',.85):null;
 }
 
-async function capture(){
+async function capture(forced){
   if(busy)return;
   busy=true;
   let shot=null;
@@ -128,7 +135,7 @@ ${task}`;
     const text=(data.candidates?.[0]?.content?.parts||[]).map(x=>x.text||'').join('');
     const a=JSON.parse(text);
     const secs=Math.round((Date.now()-started)/1000);
-    if(a.status==='same'&&last){$('out').textContent='같은 페이지, 지난 답:\n'+last;say(last)}
+    if(a.status==='same'&&last){$('out').textContent='같은 페이지, 지난 답:\n'+last;if(!forced)say(last)}
     else{
       const answer=String(a.speech||'').trim();
       if(!answer)throw new Error('AI가 빈 답을 보냈어요');
@@ -162,7 +169,7 @@ $('start').onclick=async()=>{
     $('v').play().catch(()=>{});
   }catch(e){status('카메라 오류: '+e.name+' / '+e.message);return}
   $('setup').hidden=true;status(mode+' 모드, 책을 펴 두세요');
-  wake();setTimeout(watch,3000); // 카메라가 밝기와 초점을 맞출 시간
+  wake();setTimeout(watch,1500); // 카메라가 밝기와 초점을 맞출 시간
 };
 </script>
 </body>
