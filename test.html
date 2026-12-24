@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>사진 시험</title>
+<style>body{font:18px/1.5 -apple-system,sans-serif;margin:12px}video{width:40%}button{font-size:22px;width:100%;padding:14px}.row{display:flex;gap:6px}.row div{flex:1}canvas{width:100%;border:1px solid #888}</style>
+<button id="go">카메라 시험 시작</button>
+<p id="msg">AI를 사용하지 않는 시험이에요.</p>
+<video id="v" playsinline muted autoplay></video>
+<div class="row">
+  <div>A<canvas id="A"></canvas><b id="ra"></b></div>
+  <div>B<canvas id="B"></canvas><b id="rb"></b></div>
+  <div>C<canvas id="C"></canvas><b id="rc"></b></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+function show(name,label,src,w,h){
+  const c=$(name);c.width=300;c.height=Math.round(300*h/w)||400;
+  const g=c.getContext('2d');g.drawImage(src,0,0,c.width,c.height);
+  const d=g.getImageData(0,0,c.width,c.height).data;
+  let s=0;for(let i=1;i<d.length;i+=4)s+=d[i];
+  const light=Math.round(s/(d.length/4));
+  $(label).textContent=(light>15?'성공 ':'검정 ')+light;
+}
+$('go').onclick=async()=>{
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
+    const v=$('v');v.srcObject=stream;await v.play();
+    $('go').hidden=true;
+    const track=stream.getVideoTracks()[0];
+    setInterval(async()=>{
+      $('msg').textContent='영상 크기 '+v.videoWidth+'x'+v.videoHeight;
+      try{show('A','ra',v,v.videoWidth,v.videoHeight)}catch(e){$('ra').textContent=e.name}
+      try{const b=await createImageBitmap(v);show('B','rb',b,b.width,b.height)}catch(e){$('rb').textContent=e.name}
+      try{const b=await new ImageCapture(track).grabFrame();show('C','rc',b,b.width,b.height)}catch(e){$('rc').textContent=e.name}
+    },2000);
+  }catch(e){$('msg').textContent='카메라 오류: '+e.name}
+};
+</script>
