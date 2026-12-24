@@ -28,7 +28,7 @@ input,button,select{font:inherit;width:100%;box-sizing:border-box;padding:12px;m
 </div>
 <p>아래는 AI에게 보낸 사진</p>
 <img id="shot" alt="보낸 사진" style="width:100%">
-<p>책장을 넘기고 잠깐 두면 알아서 읽어요. (버전 5)</p>
+<p>책장을 넘기고 잠깐 두면 알아서 읽어요. (버전 6)</p>
 <script>
 const $=id=>document.getElementById(id);
 let mode='문제',rate=1,fails=0,busy=false,until=0,moved=true,still=0,prev=null;
@@ -70,14 +70,38 @@ function watch(){
   },400);
 }
 
+let blank=0;
+// 사진을 떠서 검은색이면 null
+async function grab(){
+  const v=$('v');let src=v;
+  try{src=await createImageBitmap(v)}catch(e){}
+  const w=src.width||v.videoWidth,h=src.height||v.videoHeight;
+  const c=document.createElement('canvas'),k=Math.min(1,1600/Math.max(w,h));
+  c.width=w*k;c.height=h*k;
+  c.getContext('2d').drawImage(src,0,0,c.width,c.height);
+  const t=document.createElement('canvas');t.width=t.height=32;
+  const g=t.getContext('2d');g.drawImage(c,0,0,32,32);
+  const d=g.getImageData(0,0,32,32).data;
+  let sum=0;for(let i=1;i<d.length;i+=4)sum+=d[i];
+  return sum/1024>15?c.toDataURL('image/jpeg',.85):null;
+}
+
 async function capture(){
   if(busy)return;
-  busy=true;status('읽는 중');say(mode==='문제'?'푸는 중이야.':'읽는 중이야.');
-  const v=$('v'),c=document.createElement('canvas');
-  const k=Math.min(1,1600/Math.max(v.videoWidth,v.videoHeight));
-  c.width=v.videoWidth*k;c.height=v.videoHeight*k;
-  c.getContext('2d').drawImage(v,0,0,c.width,c.height);
-  const shot=c.toDataURL('image/jpeg',.8);
+  busy=true;
+  let shot=null;
+  try{shot=await grab()}catch(e){}
+  if(!shot){
+    status('사진이 검게 떠져서 다시 시도해요');
+    if(++blank===3){ // 시험 페이지와 같은 기본 설정으로 다시 열기
+      $('v').srcObject.getTracks().forEach(t=>t.stop());
+      $('v').srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
+      await $('v').play();
+    }
+    if(blank===6)say('사진을 찍지 못하고 있어. 화면을 확인해 줘.');
+    moved=true;still=0;busy=false;return;
+  }
+  blank=0;status('읽는 중');say(mode==='문제'?'푸는 중이야.':'읽는 중이야.');
   $('shot').src=shot;
   const images=[shot];
   const askedMode=mode;
