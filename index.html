@@ -29,7 +29,7 @@ input,button,select{font:inherit;width:100%;box-sizing:border-box;padding:12px;m
 <p>아래는 AI에게 보낸 사진</p>
 <img id="shot" alt="보낸 사진" style="width:100%">
 <p id="dbg">촬영 대기 전</p>
-<p>책장을 넘기고 잠깐 두면 알아서 읽어요. (버전 7)</p>
+<p>책장을 넘기고 잠깐 두면 알아서 읽어요. (버전 8)</p>
 <script>
 const $=id=>document.getElementById(id);
 let mode='문제',rate=1,fails=0,busy=false,until=0,moved=true,still=0,prev=null;
@@ -83,7 +83,7 @@ async function grab(){
   const v=$('v');let src=v;
   try{src=await createImageBitmap(v)}catch(e){}
   const w=src.width||v.videoWidth,h=src.height||v.videoHeight;
-  const c=document.createElement('canvas'),k=Math.min(1,1600/Math.max(w,h));
+  const c=document.createElement('canvas'),k=Math.min(1,2400/Math.max(w,h));
   c.width=w*k;c.height=h*k;
   c.getContext('2d').drawImage(src,0,0,c.width,c.height);
   const t=document.createElement('canvas');t.width=t.height=32;
@@ -114,7 +114,7 @@ async function capture(forced){
   const askedMode=mode;
   const task=askedMode==='번역'
     ?'영어 본문을 자연스러운 한국어로 빠짐없이 번역해 speech에 넣어.'
-    :'보이는 문제를 모두 신중히 풀어. speech에는 "3번, 정답 2번." 형식으로 힌트 없이 정답만 넣어. 확실하지 않으면 "확실하지 않아"를 덧붙여. explain에는 문제 번호를 키로 20자 이내 해설을 넣어. 사진이 두 장이면 앞 장은 이어지는 지문 참고용이고 마지막 장의 문제만 풀어. 지문이 잘려 풀 수 없으면 추측하지 말고 알려줘.';
+    :'보이는 문제를 모두 신중히 풀어. speech에는 "3번, 정답 2번." 형식으로 힌트 없이 정답만 넣어. 확실하지 않으면 "확실하지 않아"를 덧붙여. explain에는 문제 번호를 키로, 근거가 된 지문의 짧은 영어 구절과 한 문장 한국어 해설을 넣어. 사진이 두 장이면 앞 장은 이어지는 지문 참고용이고 마지막 장의 문제만 풀어. 지문이 잘려 풀 수 없으면 추측하지 말고 알려줘.';
   const prompt=`책 사진이야. 마지막 사진이 지금 페이지야. 반드시 JSON으로만 답해: {"status":"ok|retake|same","speech":"","explain":{},"first":""}
 조금 어둡거나 기울었거나 그림자가 있어도 글자를 읽을 수 있으면 반드시 status는 ok로 하고 처리해. 옆 페이지가 잘린 건 무시해. 본문을 도저히 읽을 수 없을 때만 status는 retake, speech에는 어떻게 고쳐야 하는지 한국어로 짧게.
 first에는 페이지 본문 처음 10단어를 그대로. ${lastText?`이전 페이지의 first는 "${lastText}"이고 정확히 같은 페이지일 때만 status는 same.`:"첫 페이지니까 status에 same을 쓰지 마."}
@@ -123,13 +123,14 @@ ${task}`;
     const ask=model=>fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{
       method:'POST',
       headers:{'Content-Type':'application/json','x-goog-api-key':$('key').value.trim()},
-      body:JSON.stringify({generationConfig:{responseMimeType:'application/json',thinkingConfig:{thinkingLevel:'low'}},
+      body:JSON.stringify({generationConfig:{responseMimeType:'application/json',thinkingConfig:{thinkingLevel:'high'}},
         contents:[{role:'user',parts:[{text:prompt},
           ...images.map(u=>({inline_data:{mime_type:'image/jpeg',data:u.split(',')[1]}}))]}]})
     });
     const started=Date.now();
     let res=await ask($('model').value.trim());
-    if(res.status===503||res.status===429)res=await ask('gemini-3.5-flash-lite');
+    let used=$('model').value.trim();
+    if(res.status===503||res.status===429){used='gemini-3.5-flash-lite';res=await ask(used)}
     const data=await res.json();
     if(!res.ok)throw new Error(data.error?.message||res.status);
     const text=(data.candidates?.[0]?.content?.parts||[]).map(x=>x.text||'').join('');
@@ -141,7 +142,7 @@ ${task}`;
       if(!answer)throw new Error('AI가 빈 답을 보냈어요');
       fails=0;
       if(a.status!=='retake'){last=answer;lastText=String(a.first||'').replace(/"/g,'')}
-      $('out').textContent=answer+'\n('+secs+'초)\n'+Object.entries(a.explain||{}).map(([n,t])=>n+'번 해설: '+t).join('\n');
+      $('out').textContent=answer+'\n('+secs+'초, '+used+')\n'+Object.entries(a.explain||{}).map(([n,t])=>n+'번 해설: '+t).join('\n');
       say(answer);
     }
   }catch(e){
@@ -163,7 +164,7 @@ $('start').onclick=async()=>{
   try{
     if(!navigator.mediaDevices?.getUserMedia)throw new Error('이 주소나 브라우저에서는 카메라를 쓸 수 없어요. https 주소를 Safari로 열어 주세요');
     let stream;
-    try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080}},audio:false})}
+    try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:2560},height:{ideal:1440}},audio:false})}
     catch(e){if(e.name==='NotAllowedError')throw e;stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false})}
     $('v').srcObject=stream;
     $('v').play().catch(()=>{});
