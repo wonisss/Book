@@ -18,6 +18,7 @@ input,button,select{font:inherit;width:100%;box-sizing:border-box;padding:12px;m
 <body>
 <video id="v" playsinline muted autoplay></video>
 <p id="status">시작을 눌러 주세요</p>
+<div id="out" aria-live="polite" style="font-size:28px;font-weight:700"></div>
 <div id="setup">
   <input id="key" type="password" placeholder="Gemini API 키">
   <input id="model" value="gemini-3.8-flash" aria-label="모델 이름">
@@ -25,8 +26,7 @@ input,button,select{font:inherit;width:100%;box-sizing:border-box;padding:12px;m
   <button id="test" onclick="say('소리 시험이야. 잘 들리면 시작을 눌러.')">소리 시험</button>
   <button id="start">시작</button>
 </div>
-<p>책장을 넘기고 잠깐 두면 알아서 읽어요. (버전 3)</p>
-<div id="out" aria-live="polite"></div>
+<p>책장을 넘기고 잠깐 두면 알아서 읽어요. (버전 4)</p>
 <script>
 const $=id=>document.getElementById(id);
 let mode='문제',rate=1,fails=0,busy=false,until=0,moved=true,still=0,prev=null;
@@ -83,7 +83,7 @@ async function capture(){
     :'보이는 문제를 모두 신중히 풀어. speech에는 "3번, 정답 2번." 형식으로 힌트 없이 정답만 넣어. 확실하지 않으면 "확실하지 않아"를 덧붙여. explain에는 문제 번호를 키로 20자 이내 해설을 넣어. 사진이 두 장이면 앞 장은 이어지는 지문 참고용이고 마지막 장의 문제만 풀어. 지문이 잘려 풀 수 없으면 추측하지 말고 알려줘.';
   const prompt=`책 사진이야. 마지막 사진이 지금 페이지야. 반드시 JSON으로만 답해: {"status":"ok|retake|same","speech":"","explain":{},"first":""}
 글자가 흐리거나 잘렸거나 책이 없으면 status는 retake, speech에는 어떻게 고쳐야 하는지 한국어로 짧게.
-first에는 페이지 본문 처음 10단어를 그대로. 이전 페이지의 first는 "${lastText}"이고 같은 페이지면 status는 same.
+first에는 페이지 본문 처음 10단어를 그대로. ${lastText?`이전 페이지의 first는 "${lastText}"이고 정확히 같은 페이지일 때만 status는 same.`:"첫 페이지니까 status에 same을 쓰지 마."}
 ${task}`;
   try{
     const ask=model=>fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{
@@ -100,14 +100,15 @@ ${task}`;
     if(!res.ok)throw new Error(data.error?.message||res.status);
     const text=(data.candidates?.[0]?.content?.parts||[]).map(x=>x.text||'').join('');
     const a=JSON.parse(text);
-    if(askedMode!==mode){}
-    else if(a.status==='same'){}
+    const secs=Math.round((Date.now()-started)/1000);
+    if(a.status==='same'&&last){$('out').textContent='같은 페이지, 지난 답:\n'+last;say(last)}
     else{
-      last=a.speech;
+      const answer=String(a.speech||'').trim();
+      if(!answer)throw new Error('AI가 빈 답을 보냈어요');
       fails=0;
-      if(a.status==='ok'){lastText=(a.first||'').replace(/"/g,'');pages=askedMode==='문제'?[shot]:[]}
-      $('out').textContent='걸린 시간 '+Math.round((Date.now()-started)/1000)+'초\n'+a.speech+'\n\n'+Object.entries(a.explain||{}).map(([n,t])=>n+'번 해설: '+t).join('\n');
-      say(a.speech);
+      if(a.status!=='retake'){last=answer;lastText=String(a.first||'').replace(/"/g,'')}
+      $('out').textContent=answer+'\n('+secs+'초)\n'+Object.entries(a.explain||{}).map(([n,t])=>n+'번 해설: '+t).join('\n');
+      say(answer);
     }
   }catch(e){
     status('오류: '+e.message);busy=false;
