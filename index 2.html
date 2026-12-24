@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>책상 책 도우미</title>
+<style>
+:root{--bg:#f2f5f1;--ink:#14241c;--line:#1f6b4a;--card:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#101a15;--ink:#e8f1ec;--line:#6fd3a5;--card:#19271f;color-scheme:dark}}
+body{margin:0;padding:env(safe-area-inset-top) 16px 40px;background:var(--bg);color:var(--ink);font:18px/1.6 -apple-system,sans-serif}
+video{width:100%;border-radius:8px;border:3px solid var(--line);margin-top:12px}
+input,button,select{font:inherit;width:100%;box-sizing:border-box;padding:12px;margin-top:8px;border-radius:8px;border:2px solid var(--line);background:var(--card);color:var(--ink)}
+#start{background:var(--line);color:var(--bg);font-weight:700}
+#status{font-size:24px;font-weight:700}
+#out{white-space:pre-wrap}
+</style>
+</head>
+<body>
+<video id="v" playsinline muted autoplay></video>
+<p id="status">시작을 눌러 주세요</p>
+<div id="setup">
+  <input id="key" type="password" placeholder="Gemini API 키">
+  <input id="model" value="gemini-3.8-flash" aria-label="모델 이름">
+  <select id="mode"><option value="문제">문제풀이</option><option value="번역">번역</option></select>
+  <button id="test" onclick="say('소리 시험이야. 잘 들리면 시작을 눌러.')">소리 시험</button>
+  <button id="start">시작</button>
+</div>
+<p>책장을 넘기고 잠깐 두면 알아서 읽어요. (버전 2)</p>
+<div id="out" aria-live="polite"></div>
+<script>
+const $=id=>document.getElementById(id);
+let mode='문제',rate=1,fails=0,busy=false,until=0,moved=true,still=0,prev=null;
+let last='',pages=[],lastText='';
+try{$('key').value=localStorage.getItem('gk')||'';$('model').value=localStorage.getItem('gm')||'gemini-3.8-flash'}catch(e){}
+
+const status=t=>$('status').textContent=t;
+
+const queue=[];
+function say(text){
+  if(speechSynthesis.speaking||speechSynthesis.pending)speechSynthesis.cancel();
+  queue.length=0;
+  // 끝났다는 신호가 안 와도 멈추지 않도록 예상 시간으로 판단
+  until=Date.now()+1500+text.length*250/rate;
+  (text.match(/[^.!?\n]+[.!?]?/g)||[]).forEach(p=>{
+    const u=new SpeechSynthesisUtterance(p);
+    u.lang='ko-KR';u.rate=rate;u.volume=1;
+    u.onerror=e=>{if(e.error!=='canceled'&&e.error!=='interrupted')status('소리 오류: '+e.error)};
+    queue.push(u);speechSynthesis.speak(u);
+  });
+  speechSynthesis.resume();
+}
+const talking=()=>(speechSynthesis.speaking||speechSynthesis.pending)&&Date.now()<until;
+
+// 화면이 움직였다가 멈추면 촬영
+function watch(){
+  const c=document.createElement('canvas');c.width=64;c.height=48;
+  const g=c.getContext('2d',{willReadFrequently:true});
+  setInterval(()=>{
+    g.drawImage($('v'),0,0,64,48);
+    const d=g.getImageData(0,0,64,48).data;
+    if(prev){
+      let s=0;for(let i=1;i<d.length;i+=4)s+=Math.abs(d[i]-prev[i]);
+      s/=3072;
+      if(s>6){moved=true;still=0}else still++;
+      if(moved&&still>=4&&!busy&&!talking()){moved=false;capture()}
+    }
+    prev=d;
+  },400);
+}
+
+async function capture(){
+  if(busy)return;
+  busy=true;status('읽는 중');say(mode==='문제'?'푸는 중이야.':'읽는 중이야.');
+  const v=$('v'),c=document.createElement('canvas');
+  const k=Math.min(1,2048/Math.max(v.videoWidth,v.videoHeight));
+  c.width=v.videoWidth*k;c.height=v.videoHeight*k;
+  c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+  const shot=c.toDataURL('image/jpeg',.9);
+  const images=[...pages,shot];
+  const askedMode=mode;
+  const task=askedMode==='번역'
+    ?'영어 본문을 자연스러운 한국어로 빠짐없이 번역해 speech에 넣어.'
+    :'보이는 문제를 모두 신중히 풀어. speech에는 "3번, 정답 2번." 형식으로 힌트 없이 정답만 넣어. 확실하지 않으면 "확실하지 않아"를 덧붙여. explain에는 문제 번호를 키로 짧은 한국어 해설을 넣어. 사진이 두 장이면 앞 장은 이어지는 지문 참고용이고 마지막 장의 문제만 풀어. 지문이 잘려 풀 수 없으면 추측하지 말고 알려줘.';
+  const prompt=`책 사진이야. 마지막 사진이 지금 페이지야. 반드시 JSON으로만 답해: {"status":"ok|retake|same","speech":"","explain":{},"first":""}
+글자가 흐리거나 잘렸거나 책이 없으면 status는 retake, speech에는 어떻게 고쳐야 하는지 한국어로 짧게.
+first에는 페이지 본문 처음 10단어를 그대로. 이전 페이지의 first는 "${lastText}"이고 같은 페이지면 status는 same.
+${task}`;
+  try{
+    const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent($('model').value.trim())+':generateContent',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','x-goog-api-key':$('key').value.trim()},
+      body:JSON.stringify({generationConfig:{responseMimeType:'application/json'},
+        contents:[{role:'user',parts:[{text:prompt},
+          ...images.map(u=>({inline_data:{mime_type:'image/jpeg',data:u.split(',')[1]}}))]}]})
+    });
+    const data=await res.json();
+    if(!res.ok)throw new Error(data.error?.message||res.status);
+    const text=(data.candidates?.[0]?.content?.parts||[]).map(x=>x.text||'').join('');
+    const a=JSON.parse(text);
+    if(askedMode!==mode){}
+    else if(a.status==='same'){}
+    else{
+      last=a.speech;
+      fails=0;
+      if(a.status==='ok'){lastText=(a.first||'').replace(/"/g,'');pages=askedMode==='문제'?[shot]:[]}
+      $('out').textContent=a.speech+'\n\n'+Object.entries(a.explain||{}).map(([n,t])=>n+'번 해설: '+t).join('\n');
+      say(a.speech);
+    }
+  }catch(e){
+    status('오류: '+e.message);busy=false;
+    if(++fails<3){say('오류가 났어. 잠시 뒤에 다시 해 볼게.');setTimeout(()=>{moved=true},15000)}
+    else say('계속 오류가 나. 화면의 설정을 확인해 줘.');
+    return;
+  }
+  busy=false;status(mode+' 모드, 책을 펴 두세요');
+}
+
+async function wake(){try{await navigator.wakeLock.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake()});
+
+$('start').onclick=async()=>{
+  if(!$('key').value.trim()){status('API 키를 넣어 주세요');return}
+  try{localStorage.setItem('gk',$('key').value);localStorage.setItem('gm',$('model').value)}catch(e){}
+  mode=$('mode').value;say('시작할게. '+mode+' 모드야.');
+  try{
+    if(!navigator.mediaDevices?.getUserMedia)throw new Error('이 주소나 브라우저에서는 카메라를 쓸 수 없어요. https 주소를 Safari로 열어 주세요');
+    let stream;
+    try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080}},audio:false})}
+    catch(e){if(e.name==='NotAllowedError')throw e;stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false})}
+    $('v').srcObject=stream;
+    $('v').play().catch(()=>{});
+  }catch(e){status('카메라 오류: '+e.name+' / '+e.message);return}
+  $('setup').hidden=true;status(mode+' 모드, 책을 펴 두세요');
+  wake();watch();
+};
+</script>
+</body>
+</html>
