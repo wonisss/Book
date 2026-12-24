@@ -25,7 +25,7 @@ input,button,select{font:inherit;width:100%;box-sizing:border-box;padding:12px;m
   <button id="test" onclick="say('소리 시험이야. 잘 들리면 시작을 눌러.')">소리 시험</button>
   <button id="start">시작</button>
 </div>
-<p>책장을 넘기고 잠깐 두면 알아서 읽어요. (버전 2)</p>
+<p>책장을 넘기고 잠깐 두면 알아서 읽어요. (버전 3)</p>
 <div id="out" aria-live="polite"></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -72,27 +72,30 @@ async function capture(){
   if(busy)return;
   busy=true;status('읽는 중');say(mode==='문제'?'푸는 중이야.':'읽는 중이야.');
   const v=$('v'),c=document.createElement('canvas');
-  const k=Math.min(1,2048/Math.max(v.videoWidth,v.videoHeight));
+  const k=Math.min(1,1600/Math.max(v.videoWidth,v.videoHeight));
   c.width=v.videoWidth*k;c.height=v.videoHeight*k;
   c.getContext('2d').drawImage(v,0,0,c.width,c.height);
-  const shot=c.toDataURL('image/jpeg',.9);
-  const images=[...pages,shot];
+  const shot=c.toDataURL('image/jpeg',.8);
+  const images=[shot];
   const askedMode=mode;
   const task=askedMode==='번역'
     ?'영어 본문을 자연스러운 한국어로 빠짐없이 번역해 speech에 넣어.'
-    :'보이는 문제를 모두 신중히 풀어. speech에는 "3번, 정답 2번." 형식으로 힌트 없이 정답만 넣어. 확실하지 않으면 "확실하지 않아"를 덧붙여. explain에는 문제 번호를 키로 짧은 한국어 해설을 넣어. 사진이 두 장이면 앞 장은 이어지는 지문 참고용이고 마지막 장의 문제만 풀어. 지문이 잘려 풀 수 없으면 추측하지 말고 알려줘.';
+    :'보이는 문제를 모두 신중히 풀어. speech에는 "3번, 정답 2번." 형식으로 힌트 없이 정답만 넣어. 확실하지 않으면 "확실하지 않아"를 덧붙여. explain에는 문제 번호를 키로 20자 이내 해설을 넣어. 사진이 두 장이면 앞 장은 이어지는 지문 참고용이고 마지막 장의 문제만 풀어. 지문이 잘려 풀 수 없으면 추측하지 말고 알려줘.';
   const prompt=`책 사진이야. 마지막 사진이 지금 페이지야. 반드시 JSON으로만 답해: {"status":"ok|retake|same","speech":"","explain":{},"first":""}
 글자가 흐리거나 잘렸거나 책이 없으면 status는 retake, speech에는 어떻게 고쳐야 하는지 한국어로 짧게.
 first에는 페이지 본문 처음 10단어를 그대로. 이전 페이지의 first는 "${lastText}"이고 같은 페이지면 status는 same.
 ${task}`;
   try{
-    const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent($('model').value.trim())+':generateContent',{
+    const ask=model=>fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{
       method:'POST',
       headers:{'Content-Type':'application/json','x-goog-api-key':$('key').value.trim()},
-      body:JSON.stringify({generationConfig:{responseMimeType:'application/json'},
+      body:JSON.stringify({generationConfig:{responseMimeType:'application/json',thinkingConfig:{thinkingLevel:'low'}},
         contents:[{role:'user',parts:[{text:prompt},
           ...images.map(u=>({inline_data:{mime_type:'image/jpeg',data:u.split(',')[1]}}))]}]})
     });
+    const started=Date.now();
+    let res=await ask($('model').value.trim());
+    if(res.status===503||res.status===429)res=await ask('gemini-3.5-flash-lite');
     const data=await res.json();
     if(!res.ok)throw new Error(data.error?.message||res.status);
     const text=(data.candidates?.[0]?.content?.parts||[]).map(x=>x.text||'').join('');
@@ -103,7 +106,7 @@ ${task}`;
       last=a.speech;
       fails=0;
       if(a.status==='ok'){lastText=(a.first||'').replace(/"/g,'');pages=askedMode==='문제'?[shot]:[]}
-      $('out').textContent=a.speech+'\n\n'+Object.entries(a.explain||{}).map(([n,t])=>n+'번 해설: '+t).join('\n');
+      $('out').textContent='걸린 시간 '+Math.round((Date.now()-started)/1000)+'초\n'+a.speech+'\n\n'+Object.entries(a.explain||{}).map(([n,t])=>n+'번 해설: '+t).join('\n');
       say(a.speech);
     }
   }catch(e){
